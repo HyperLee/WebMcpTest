@@ -112,10 +112,9 @@
         };
 
         // 前鏡頭只用於畫面比較，避免改動既有查詢工具的機型結構。
-        const products = [...(newsData?.models ?? []), ...(duoData?.models ?? [])];
         const byId = new Map(modelHeaders.map((header) => {
             const id = header.dataset.comparisonModel;
-            return [id, { ...products.find((product) => product.id === id), id, frontCamera: header.dataset.frontCamera }];
+            return [id, { ...comparisonModels.find((product) => product.id === id), id, frontCamera: header.dataset.frontCamera }];
         }));
         const readModes = () => ({ differencesOnly: differences.checked, highlightBest: best.checked });
         const calculate = ({ models, criteria }, modes) =>
@@ -183,15 +182,8 @@
         return { apply, restore, setModes, readSelection, readHighlights, allModels, allCriteria };
     };
 
+    const comparisonModels = [...(newsData?.models ?? []), ...(duoData?.models ?? [])];
     const comparisonView = initializeComparisonView();
-    // 2026-12 草案將註冊移至 ToolManager，Chrome 159 仍由 ModelContext 負責。
-    const toolManager = window.toolManager;
-    const useToolManager = typeof toolManager?.registerTool === "function";
-    const registry = useToolManager ? toolManager : document.modelContext;
-    if (typeof registry?.registerTool !== "function") {
-        return;
-    }
-
     const allowedModels = new Set(["all", "iphone-18-pro", "iphone-18-pro-max"]);
     const abortedResult = () => ({
         error: { code: "aborted", message: "工具執行已取消。" }
@@ -206,6 +198,179 @@
     const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
     const hasUnexpectedKeys = (value, allowedKeys) =>
         Object.keys(value).some((key) => !allowedKeys.includes(key));
+
+    const filterFields = {
+        maxWeightGrams: { type: "integer", minimum: 1, description: "最大重量（公克，含上限）" },
+        minTypicalUseHours: { type: "integer", minimum: 1, description: "最低一般續航（小時，不含影片播放）" },
+        minStorageGb: { type: "integer", minimum: 1, description: "至少一種可選容量達到的門檻（GB）" }
+    };
+    const searchFields = {
+        ...filterFields,
+        sortBy: { type: "string", enum: ["weightGrams", "typicalUseHours"], default: "weightGrams" },
+        sortOrder: { type: "string", enum: ["asc", "desc"], default: "asc" }
+    };
+    const recommendationFields = {
+        ...filterFields,
+        priority: { type: "string", enum: ["battery", "weight"] }
+    };
+
+    // 手動輸入已轉成數字，工具傳入的字串則必須拒絕，避免隱式轉型。
+    const validateQuery = (input, fields) => {
+        if (!isObject(input) || hasUnexpectedKeys(input, Object.keys(fields))) {
+            return invalidInputResult("請提供僅含允許欄位的查詢物件。");
+        }
+        for (const [key, value] of Object.entries(input)) {
+            const field = fields[key];
+            if (field.enum) {
+                if (!field.enum.includes(value)) {
+                    return invalidInputResult(`${key} 必須是 ${field.enum.join(" 或 ")}。`);
+                }
+            } else if (!Number.isInteger(value) || value < field.minimum) {
+                return invalidInputResult(`${field.description}必須是正整數。`);
+            }
+        }
+        return null;
+    };
+
+    const rankModels = ({ maxWeightGrams, minTypicalUseHours, minStorageGb }, key, direction) => {
+        // filter 產生新陣列，穩定排序使同分者保留原表格順序，也不會改動其他工具的資料。
+        return comparisonModels.filter((model) =>
+            Number.isFinite(model[key]) &&
+            (maxWeightGrams === undefined ||
+                (Number.isFinite(model.weightGrams) && model.weightGrams <= maxWeightGrams)) &&
+            (minTypicalUseHours === undefined ||
+                (Number.isFinite(model.typicalUseHours) && model.typicalUseHours >= minTypicalUseHours)) &&
+            (minStorageGb === undefined || (Array.isArray(model.storageOptionsGb) &&
+                model.storageOptionsGb.some((gb) => Number.isFinite(gb) && gb >= minStorageGb)))
+        ).sort((a, b) => direction * (a[key] - b[key]));
+    };
+
+    const searchModels = (input) => {
+        const error = validateQuery(input, searchFields);
+        if (error) {
+            return error;
+        }
+        const matches = rankModels(input, input.sortBy ?? "weightGrams", input.sortOrder === "desc" ? -1 : 1);
+        return { models: matches.map((model) => model.id), count: matches.length };
+    };
+
+    const recommendModel = (input) => {
+        const error = validateQuery(input, recommendationFields);
+        if (error) {
+            return error;
+        }
+        if (!Object.hasOwn(input, "priority")) {
+            return invalidInputResult("請指定優先條件 priority（battery 或 weight）。");
+        }
+        const battery = input.priority === "battery";
+        const key = battery ? "typicalUseHours" : "weightGrams";
+        const [first, ...others] = rankModels(input, key, battery ? -1 : 1);
+        if (!first) {
+            const conditions = [];
+            if (input.maxWeightGrams !== undefined) {
+                conditions.push(`重量不超過 ${input.maxWeightGrams} 公克`);
+            }
+            if (input.minTypicalUseHours !== undefined) {
+                conditions.push(`一般續航至少 ${input.minTypicalUseHours} 小時`);
+            }
+            if (input.minStorageGb !== undefined) {
+                conditions.push(`可選容量至少 ${input.minStorageGb} GB`);
+            }
+            const reason = conditions.length ? `沒有機型符合「${conditions.join("、")}」。` : "缺少可比較的規格資料。";
+            return { recommendedModel: null, reasons: [reason], alternatives: [] };
+        }
+
+        const reasons = [battery
+            ? `依一般續航由長到短排序，${first.name} 的一般續航最長（${first.typicalUseHours} 小時）。`
+            : `依重量由輕到重排序，${first.name} 最輕（${first.weightGrams} 公克）。`];
+        if (battery && input.maxWeightGrams !== undefined) {
+            reasons.push(`重量 ${first.weightGrams} 公克，未超過 ${input.maxWeightGrams} 公克。`);
+        }
+        if (!battery && input.minTypicalUseHours !== undefined) {
+            reasons.push(`一般續航 ${first.typicalUseHours} 小時，達到 ${input.minTypicalUseHours} 小時門檻。`);
+        }
+        if (input.minStorageGb !== undefined) {
+            const capacity = first.storageOptionsGb.find((gb) => Number.isFinite(gb) && gb >= input.minStorageGb);
+            reasons.push(`可選 ${capacity} GB，達到 ${input.minStorageGb} GB 門檻。`);
+        }
+        const tied = others.filter((model) => model[key] === first[key]);
+        if (tied.length) {
+            reasons.push(`與 ${tied.map((model) => model.name).join("、")} 同分，依原表格順序決定首選。`);
+        }
+        return { recommendedModel: first.id, reasons, alternatives: others.map((model) => model.id) };
+    };
+
+    const initializeFinder = () => {
+        const form = document.getElementById("iphone-finder");
+        const results = document.getElementById("finder-results");
+        if (!form || !results) {
+            return;
+        }
+        const byId = new Map(comparisonModels.map((model) => [model.id, model]));
+        const element = (tag, text) => {
+            const node = document.createElement(tag);
+            node.textContent = text;
+            return node;
+        };
+        const clearResults = () => results.replaceChildren();
+        form.addEventListener("reset", clearResults);
+        form.addEventListener("input", clearResults);
+        form.addEventListener("submit", (event) => {
+            event.preventDefault();
+            const filters = {};
+            for (const key of Object.keys(filterFields)) {
+                const field = form.elements.namedItem(key);
+                if (field.value !== "") {
+                    filters[key] = field.valueAsNumber;
+                }
+            }
+            const { sortBy, sortOrder, priority } = form.elements;
+            const search = searchModels({ ...filters, sortBy: sortBy.value, sortOrder: sortOrder.value });
+            const pick = recommendModel({ ...filters, priority: priority.value });
+            const error = search.error ?? pick.error;
+            if (error) {
+                results.textContent = error.message;
+                return;
+            }
+
+            const card = document.createElement("div");
+            card.className = "news-card";
+            card.append(element("h3", `搜尋結果（${search.count} 款）`));
+            if (search.count) {
+                const list = document.createElement("ol");
+                for (const id of search.models) {
+                    const model = byId.get(id);
+                    const details = [model.name];
+                    if (Number.isFinite(model.weightGrams)) details.push(`${model.weightGrams} 公克`);
+                    if (Number.isFinite(model.typicalUseHours)) details.push(`一般續航 ${model.typicalUseHours} 小時`);
+                    if (model.storageOptionsGb?.length) details.push(`${model.storageOptionsGb.join(" / ")} GB`);
+                    list.append(element("li", details.join(" · ")));
+                }
+                card.append(list);
+            }
+            card.append(element("h3", pick.recommendedModel ? `首選 ${byId.get(pick.recommendedModel).name}` : "無符合條件的推薦"));
+            for (const reason of pick.reasons) {
+                card.append(element("p", reason));
+            }
+            if (pick.alternatives.length) {
+                card.append(element("p", `其他選擇（依推薦順序）　${pick.alternatives.map((id) => byId.get(id).name).join("、")}`));
+            }
+            results.replaceChildren(card);
+        });
+        form.closest("section").hidden = false;
+    };
+
+    if (newsData && duoData) {
+        initializeFinder();
+    }
+
+    // 2026-12 草案將註冊移至 ToolManager，Chrome 159 仍由 ModelContext 負責。
+    const toolManager = window.toolManager;
+    const useToolManager = typeof toolManager?.registerTool === "function";
+    const registry = useToolManager ? toolManager : document.modelContext;
+    if (typeof registry?.registerTool !== "function") {
+        return;
+    }
 
     const register = async (tool) => {
         try {
@@ -673,8 +838,35 @@
         })
     });
 
-    const comparisonModels = [...newsData.models, ...duoData.models];
     const comparisonModelIds = comparisonModels.map((model) => model.id);
+    const modelId = { type: "string", enum: comparisonModelIds };
+    void register({
+        name: "search-iphone-models",
+        title: "搜尋 iPhone 機型",
+        description: "依重量、一般續航及可選容量搜尋所有機型，預設由輕到重，不改變比較表。",
+        inputSchema: { type: "object", properties: searchFields, additionalProperties: false },
+        outputSchema: resultSchema({
+            models: listOf(modelId),
+            count: { type: "integer", minimum: 0 }
+        }, "execution_failed"),
+        annotations: readOnlyAnnotations,
+        execute: (input, options) => executeWithAbort(options?.signal, () => searchModels(input))
+    });
+
+    void register({
+        name: "recommend-iphone-model",
+        title: "推薦 iPhone 機型",
+        description: "從所有符合條件的機型中優先推薦一般續航最長（battery）或最輕（weight）者，附理由及替代機型。",
+        inputSchema: { type: "object", properties: recommendationFields, required: ["priority"], additionalProperties: false },
+        outputSchema: resultSchema({
+            recommendedModel: { anyOf: [modelId, { type: "null" }] },
+            reasons: { ...listOf({ type: "string", minLength: 1 }), minItems: 1 },
+            alternatives: listOf(modelId)
+        }, "execution_failed"),
+        annotations: readOnlyAnnotations,
+        execute: (input, options) => executeWithAbort(options?.signal, () => recommendModel(input))
+    });
+
     const comparisonCriteria = ["dimensions", ...proComparisonCriteria, "sharedFeatures"];
 
     void register({

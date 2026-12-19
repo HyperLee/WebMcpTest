@@ -1,6 +1,6 @@
 # WebMcpTest
 
-WebMcpTest 是一個以 ASP.NET Core Razor Pages 與 .NET 11 建立的 WebMCP 示範專案。專案目前以 **/News** 頁面呈現固定的 iPhone 18 Pro 系列與 iPhone Duo 新聞及規格，並提供九個 WebMCP 工具，包含四個資料查詢、兩個畫面讀取與三個畫面操作工具。
+WebMcpTest 是一個以 ASP.NET Core Razor Pages 與 .NET 11 建立的 WebMCP 示範專案。專案目前以 **/News** 頁面呈現固定的 iPhone 18 Pro 系列與 iPhone Duo 新聞及規格，並提供十一個 WebMCP 工具，包含六個資料查詢、兩個畫面讀取與三個畫面操作工具。
 
 本專案的重點不是建立後端 MCP server，而是示範「網頁本身如何提供可被 agent 呼叫的工具」：
 
@@ -57,10 +57,10 @@ NewsContent.DuoArticle  → SerializedDuoArticle → #duo-news-data
 News.cshtml 以 application/json 嵌入兩份 camelCase JSON
                               ↓
 wwwroot/js/news-webmcp.js
-  ├─ 初始化比較表的手動篩選
+  ├─ 初始化比較表、條件搜尋與智慧推薦
   └─ 有 WebMCP 註冊能力時
-     ├─ 比較表初始化成功後註冊三個畫面工具
-     └─ 讀取兩份 JSON 並註冊四個資料查詢工具
+     ├─ 比較表初始化成功後註冊五個畫面工具
+     └─ 讀取兩份 JSON 並註冊六個資料查詢工具
 ```
 
 [News PageModel](WebMcpTest/Pages/News.cshtml.cs) 提供固定新聞資料。[News Razor Page](WebMcpTest/Pages/News.cshtml) 使用同一份資料產生 HTML、嵌入 JSON 並載入頁面專用腳本。
@@ -100,6 +100,8 @@ WebMCP 讓支援的 AI agent 以結構化方式呼叫網頁提供的功能。這
 | **compare-iphone18-pro-models** | 取得兩款機型的比較資料 | 空物件 **{}** | **iphone18-pro-comparison** | **readOnlyHint: true**、**untrustedContentHint: false**、**consequentialHint: false** |
 | **get-iphone-duo-overview** | 查詢 Duo 摘要、台灣上市資訊與雙螢幕規格 | 空物件 **{}** | **iphone-duo-overview** | **readOnlyHint: true** |
 | **compare-iphone-models** | 查詢三款或指定機型的規格比較 | 可選的 **models** 陣列 | **iphone-comparison** | **readOnlyHint: true** |
+| **search-iphone-models** | 搜尋符合條件的機型 | 可選門檻、`sortBy`、`sortOrder` | `{ models, count }` | **readOnlyHint: true** |
+| **recommend-iphone-model** | 按續航或重量推薦 | 可選門檻、必填 `priority` | `{ recommendedModel, reasons, alternatives }` | **readOnlyHint: true** |
 | **set-iphone18-comparison-view** | 設定比較表勾選的機型與規格 | 可選的 **models**、**criteria** 陣列 | **{ models, criteria }** | **readOnlyHint: false**、**untrustedContentHint: false**、**consequentialHint: false** |
 | **get-iphone-comparison-view** | 讀取比較表目前勾選的機型與規格 | 空物件 **{}** | **{ models, criteria }** | **readOnlyHint: true**、**untrustedContentHint: false**、**consequentialHint: false** |
 | **update-iphone-comparison-view** | 局部新增或移除比較表上的機型與規格 | **addModels**、**removeModels**、**addCriteria**、**removeCriteria** 至少一欄 | **{ models, criteria }** | **readOnlyHint: false**、**untrustedContentHint: false**、**consequentialHint: false** |
@@ -110,7 +112,7 @@ WebMCP 讓支援的 AI agent 以結構化方式呼叫網頁提供的功能。這
 
 ### 輸出 Schema
 
-Chrome 159 支援選用的 `outputSchema`。草案要求提供 `naturalLanguageProperties` 時同時提供輸入與輸出 Schema，才能完整描述給瀏覽器 agent 使用的工具。本頁九個工具都宣告輸出 Schema，透過 `oneOf` 區分成功結果與 `{ error: { code, message } }`。詳細欄位見 [相容性規格 §3](spec/spec4.md#3-輸出-schema) 與 [差異及優勢工具規格](spec/spec5.md)。
+Chrome 159 支援選用的 `outputSchema`。草案要求提供 `naturalLanguageProperties` 時同時提供輸入與輸出 Schema，才能完整描述給瀏覽器 agent 使用的工具。本頁十一個工具都宣告輸出 Schema，透過 `oneOf` 區分成功結果與 `{ error: { code, message } }`。詳細欄位見 [相容性規格 §3](spec/spec4.md#3-輸出-schema) 與 [差異及優勢工具規格](spec/spec5.md)。
 
 - 兩個摘要工具回傳公告、核對日期、摘要、亮點、時程、機型及連結。Pro 摘要另有 `model`。
 - 兩個比較查詢回傳規格順序、機型與連結。跨系列比較另有 `sharedFeatures`。Pro 的顯示及播放欄位在機型上，Duo 則在 `displays` 的兩筆資料內。
@@ -206,6 +208,15 @@ Schema 供呼叫端驗證結果，瀏覽器未必會自動驗證。下面的 JSO
 
 `get-iphone-duo-overview` 接受 `{}`。`compare-iphone-models` 的 `{}` 會回傳三款，亦可指定 `{ models: ["iphone-duo", "iphone-18-pro"] }`，結果依表格順序排列。Duo 的 `displays` 提供 `inner`、`outer` 各自的尺寸、解析度、影片播放與串流播放數值。兩個工具都不改變比較畫面。
 
+### 條件搜尋與智慧推薦
+
+在 **/News** 輸入最大重量 250 公克、最低一般續航 24 小時，保留預設排序與推薦條件，按「搜尋並推薦」。清單依重量列出 Pro（211 公克）與 Pro Max（249 公克）。Pro Max 一般續航達 30 小時，因此為首選，Pro 為替代機型。「清除」會還原表單並移除結果。查詢與清除都不會改動比較表。
+
+兩個工具都從完整資料篩選，選填的門檻須為正整數，且同時符合。重量上限 `maxWeightGrams`（公克）與一般續航下限 `minTypicalUseHours`（小時）均含邊界。容量下限 `minStorageGb`（GB）只需有一種容量達標。
+
+- `search-iphone-models` 的 `sortBy` 可選 `weightGrams`（預設）或 `typicalUseHours`，`sortOrder` 可選 `asc`（預設）或 `desc`。傳入 `{}` 會列出全部機型。
+- `recommend-iphone-model` 的 `priority` 必填，`battery` 優先一般續航最長，`weight` 優先最輕。同分保留表格順序。若最大重量填 210 公克，搜尋回傳 `{ models: [], count: 0 }`，推薦回傳 `recommendedModel: null`、未符合的理由與空的 `alternatives`。
+
 ### set-iphone18-comparison-view
 
 在「機型」和「規格」下勾選要顯示的項目，每組至少保留一項。按「顯示完整規格」或重新整理頁面，即可恢復三款機型與全部規格。顯示選擇只存在當前頁面。新聞與規格查詢工具的回傳範圍獨立於畫面選擇。
@@ -228,7 +239,7 @@ Schema 供呼叫端驗證結果，瀏覽器未必會自動驗證。下面的 JSO
 
 ## 執行流程與防禦性處理
 
-**wwwroot/js/news-webmcp.js** 先初始化手動篩選，再檢查 WebMCP 註冊能力。手動操作和畫面工具共用更新函式，同步更新可見欄列、核取方塊、共同特色跨欄數及狀態訊息。四個新聞與規格查詢工具使用 Razor 提供的固定 JSON，畫面讀取工具則從核取方塊取得目前選擇。
+**wwwroot/js/news-webmcp.js** 先初始化手動篩選，再檢查 WebMCP 註冊能力。手動操作和畫面工具共用更新函式，同步更新可見欄列、核取方塊、共同特色跨欄數及狀態訊息。六個資料查詢工具使用 Razor 提供的固定 JSON，畫面讀取工具則從核取方塊取得目前選擇。
 
 工具 callback 內部的錯誤回傳如下。若呼叫端透過任一原生介面的 `{ signal }` 取消尚未完成的呼叫，該次呼叫的 Promise 會 reject；呼叫端應捕捉取消錯誤（通常是 **signal.reason**），不要把它當作工具結果解析。
 
@@ -301,7 +312,7 @@ console.table(tools.map(tool => ({
 })));
 ```
 
-預期名稱對應上方清單，共九個工具，六個唯讀。支援輸出 Schema 的環境應有九個 `hasOutputSchema` 為 true。下列函式供後續範例共用，`tool.execute` 指的是探索後取得的原生方法。
+預期名稱對應上方清單，共十一個工具，八個唯讀。支援輸出 Schema 的環境應有十一個 `hasOutputSchema` 為 true。下列函式供後續範例共用，`tool.execute` 指的是探索後取得的原生方法。
 
 ```javascript
 const runTool = async (tool, input, options = {}) => {
@@ -340,7 +351,7 @@ console.log(await Promise.allSettled([
 
 ### 比較畫面驗證
 
-在支援 WebMCP 的 Chrome 中使用 HTTPS 開啟 **/News**，確認 Tool Inspector 列出九個工具。接續上方的 `tools` 和 `runTool` 驗證完整設定工具。
+在支援 WebMCP 的 Chrome 中使用 HTTPS 開啟 **/News**，確認 Tool Inspector 列出十一個工具。接續上方的 `tools` 和 `runTool` 驗證完整設定工具。
 
 ```javascript
 const view = tools.find((tool) => tool.name === "set-iphone18-comparison-view");
@@ -412,6 +423,7 @@ await Promise.allSettled([
 ## 相關文件
 
 - [iPhone 比較表差異與優勢標示](spec/spec5.md)
+- [iPhone 條件搜尋與智慧推薦](spec/spec6.md)
 - [WebMCP 註冊與輸出契約相容性升級](spec/spec4.md)
 - [WebMCP 功能規格](spec/spec1.md)
 - [自訂比較畫面規格](spec/spec2.md)

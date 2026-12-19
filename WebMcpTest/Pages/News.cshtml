@@ -40,6 +40,47 @@
         </div>
     </section>
 
+    <section aria-labelledby="finder-heading" hidden>
+        <h2 id="finder-heading">條件搜尋與智慧推薦</h2>
+        <p class="news-note">留空表示不限。搜尋涵蓋所有機型，不會變更下方比較表的選擇。一般續航不含影片播放時數。</p>
+        <form id="iphone-finder" class="news-comparison-controls" autocomplete="off">
+            <div class="news-highlight-grid">
+                <label>最大重量（公克）
+                    <input class="form-control mt-1" type="number" name="maxWeightGrams" min="1" step="1" placeholder="例如 250" />
+                </label>
+                <label>最低一般續航（小時）
+                    <input class="form-control mt-1" type="number" name="minTypicalUseHours" min="1" step="1" placeholder="例如 24" />
+                </label>
+                <label>最低可選容量（GB）
+                    <input class="form-control mt-1" type="number" name="minStorageGb" min="1" step="1" placeholder="例如 512" />
+                </label>
+                <label>清單排序依據
+                    <select class="form-select mt-1" name="sortBy">
+                        <option value="weightGrams">重量</option>
+                        <option value="typicalUseHours">一般續航</option>
+                    </select>
+                </label>
+                <label>清單排序方向
+                    <select class="form-select mt-1" name="sortOrder">
+                        <option value="asc">由小到大</option>
+                        <option value="desc">由大到小</option>
+                    </select>
+                </label>
+                <label>推薦優先條件
+                    <select class="form-select mt-1" name="priority">
+                        <option value="battery">一般續航最長</option>
+                        <option value="weight">重量最輕</option>
+                    </select>
+                </label>
+            </div>
+            <div class="news-comparison-actions">
+                <button class="btn btn-primary" type="submit">搜尋並推薦</button>
+                <button class="btn btn-outline-secondary" type="reset">清除</button>
+            </div>
+        </form>
+        <div id="finder-results" role="status" aria-atomic="true"></div>
+    </section>
+
     <section aria-labelledby="comparison-heading">
         <h2 id="comparison-heading">機型比較</h2>
         <div class="news-comparison-controls" hidden>
