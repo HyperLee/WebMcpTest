@@ -76,8 +76,11 @@
     };
 
     const comparisonView = initializeComparisonView();
-    const modelContext = document.modelContext;
-    if (typeof modelContext?.registerTool !== "function") {
+    // 2026-12 草案將註冊移至 ToolManager，Chrome 159 仍由 ModelContext 負責。
+    const toolManager = window.toolManager;
+    const useToolManager = typeof toolManager?.registerTool === "function";
+    const registry = useToolManager ? toolManager : document.modelContext;
+    if (typeof registry?.registerTool !== "function") {
         return;
     }
 
@@ -98,7 +101,9 @@
 
     const register = async (tool) => {
         try {
-            await modelContext.registerTool(tool);
+            // 草案只向瀏覽器 agent 公開有自然語言描述的工具。註冊失敗時不跨介面重試。
+            const { name, execute, ...naturalLanguageProperties } = tool;
+            await registry.registerTool(useToolManager ? { name, execute, naturalLanguageProperties } : tool);
         } catch (error) {
             console.warn(`WebMCP tool registration failed: ${tool.name}`, error);
         }
@@ -128,8 +133,35 @@
         consequentialHint: false
     };
 
+    // 成功與 callback 錯誤共用一份輸出契約。宿主拒絕 Promise 時不會產生工具結果。
+    const stringSchema = { type: "string" };
+    const integerSchema = { type: "integer" };
+    const listOf = (items) => ({ type: "array", items });
+    const recordOf = (properties) => ({
+        type: "object",
+        properties,
+        required: Object.keys(properties),
+        additionalProperties: false
+    });
+    const resultSchema = (properties, ...extraCodes) => ({
+        type: "object",
+        oneOf: [
+            recordOf(properties),
+            recordOf({
+                error: recordOf({
+                    code: { type: "string", enum: ["invalid_input", "aborted", ...extraCodes] },
+                    message: stringSchema
+                })
+            })
+        ]
+    });
+
     if (comparisonView) {
         const { apply, readSelection, allModels, allCriteria } = comparisonView;
+        const viewOutput = resultSchema({
+            models: arraySchema(allModels, "目前顯示的機型識別碼，依表格順序排列。"),
+            criteria: arraySchema(allCriteria, "目前顯示的規格識別碼，依表格順序排列。")
+        });
         void register({
             name: "set-iphone18-comparison-view",
             title: "自訂 iPhone 18 Pro、Pro Max 與 Duo 比較畫面",
@@ -142,6 +174,7 @@
                 },
                 additionalProperties: false
             },
+            outputSchema: viewOutput,
             annotations: { readOnlyHint: false, consequentialHint: false, untrustedContentHint: false },
             execute: async (input, options) => {
                 if (!isObject(input)) {
@@ -179,6 +212,7 @@
             title: "讀取目前 iPhone 比較畫面",
             description: "回傳目前比較畫面選擇的機型與規格識別碼。",
             inputSchema: emptyObjectSchema,
+            outputSchema: viewOutput,
             annotations: readOnlyAnnotations,
             execute: async (input, options) => {
                 if (!isObject(input) || Object.keys(input).length !== 0) {
@@ -211,6 +245,7 @@
                 minProperties: 1,
                 additionalProperties: false
             },
+            outputSchema: viewOutput,
             annotations: { readOnlyHint: false, consequentialHint: false, untrustedContentHint: false },
             execute: async (input, options) => {
                 const allowedFields = Object.keys(patchProperties).join("、");
@@ -322,11 +357,54 @@
         additionalProperties: false
     };
 
+    // Pro 的顯示與播放規格位於機型本身，Duo 則分別位於內外螢幕。
+    const displayFields = {
+        displaySizeInches: { type: "number" },
+        displayResolution: stringSchema,
+        videoPlaybackHours: integerSchema,
+        streamedVideoPlaybackHours: integerSchema
+    };
+    const modelFields = {
+        name: stringSchema,
+        dimensions: stringSchema,
+        weightGrams: integerSchema,
+        typicalUseHours: integerSchema,
+        storageOptionsGb: listOf(integerSchema),
+        cameraSummary: stringSchema,
+        chip: stringSchema,
+        finishes: listOf(stringSchema)
+    };
+    const proModel = recordOf({
+        id: { type: "string", enum: newsData.models.map((model) => model.id) },
+        ...modelFields,
+        ...displayFields
+    });
+    const officialLinks = listOf(recordOf({ key: stringSchema, label: stringSchema, url: stringSchema }));
+    const overviewFields = {
+        announcementDate: stringSchema,
+        lastVerifiedDate: stringSchema,
+        summary: stringSchema,
+        highlights: listOf(recordOf({ key: stringSchema, title: stringSchema, description: stringSchema })),
+        release: recordOf({
+            preorderStart: stringSchema,
+            preorderDisplay: stringSchema,
+            availabilityStart: stringSchema,
+            timezoneNote: stringSchema
+        }),
+        officialLinks
+    };
+
     const overviewTool = {
         name: "get-iphone18-pro-overview",
         title: "查詢 iPhone 18 Pro 系列摘要",
         description: "讀取本頁固定的 iPhone 18 Pro 系列官方新聞摘要與機型資料。",
         inputSchema: overviewSchema,
+        outputSchema: resultSchema({
+            type: { const: "iphone18-pro-overview" },
+            ...overviewFields,
+            model: overviewSchema.properties.model,
+            models: listOf(proModel)
+        }, "invalid_model", "execution_failed"),
         annotations: readOnlyAnnotations,
         execute: (inputObject, options) => executeWithAbort(options?.signal, () => {
             const input = inputObject ?? {};
@@ -377,6 +455,12 @@
         title: "比較 iPhone 18 Pro 與 Pro Max",
         description: "讀取本頁固定的 iPhone 18 Pro 與 iPhone 18 Pro Max 官方比較資料。",
         inputSchema: emptyObjectSchema,
+        outputSchema: resultSchema({
+            type: { const: "iphone18-pro-comparison" },
+            criteria: { const: proComparisonCriteria },
+            models: listOf(proModel),
+            officialLinks
+        }, "execution_failed"),
         annotations: readOnlyAnnotations,
         execute: (inputObject, options) => executeWithAbort(options?.signal, () => {
             const input = inputObject ?? {};
@@ -414,11 +498,28 @@
         return;
     }
 
+    const duoModel = recordOf({
+        id: { const: "iphone-duo" },
+        ...modelFields,
+        displays: {
+            type: "array",
+            minItems: 2,
+            maxItems: 2,
+            prefixItems: ["inner", "outer"].map((id) =>
+                recordOf({ id: { const: id }, label: stringSchema, ...displayFields }))
+        }
+    });
+
     void register({
         name: "get-iphone-duo-overview",
         title: "查詢 iPhone Duo 摘要",
         description: "取得 iPhone Duo 的台灣上市時程、可摺疊設計、內外螢幕規格及個別續航。",
         inputSchema: emptyObjectSchema,
+        outputSchema: resultSchema({
+            type: { const: "iphone-duo-overview" },
+            ...overviewFields,
+            models: listOf(duoModel)
+        }, "execution_failed"),
         annotations: readOnlyAnnotations,
         execute: (input, options) => executeWithAbort(options?.signal, () => {
             if (!isObject(input) || Object.keys(input).length > 0) {
@@ -453,6 +554,13 @@
             },
             additionalProperties: false
         },
+        outputSchema: resultSchema({
+            type: { const: "iphone-comparison" },
+            criteria: { const: comparisonCriteria },
+            models: listOf({ oneOf: [proModel, duoModel] }),
+            sharedFeatures: listOf(stringSchema),
+            officialLinks
+        }, "execution_failed"),
         annotations: readOnlyAnnotations,
         execute: (input, options) => executeWithAbort(options?.signal, () => {
             if (!isObject(input) || hasUnexpectedKeys(input, ["models"])) {
