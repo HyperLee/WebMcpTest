@@ -52,9 +52,17 @@
                     <legend>規格</legend>
                     <div class="news-comparison-checkboxes" data-comparison-options="criteria"></div>
                 </fieldset>
+                <fieldset>
+                    <legend>比較方式</legend>
+                    <div class="news-comparison-checkboxes">
+                        <label><input type="checkbox" autocomplete="off" data-differences-only />只顯示差異</label>
+                        <label><input type="checkbox" autocomplete="off" data-highlight-best />標示優勢</label>
+                    </div>
+                </fieldset>
             </div>
             <div class="news-comparison-actions">
                 <button type="button" class="btn btn-outline-primary" data-comparison-reset>顯示完整規格</button>
+                <button type="button" class="btn btn-primary" data-clear-differences hidden>關閉差異篩選</button>
                 <p aria-live="polite" aria-atomic="true" data-comparison-status></p>
             </div>
         </div>
@@ -66,7 +74,7 @@
                         <th scope="col">規格</th>
                         @foreach (var product in Model.ComparisonModels)
                         {
-                            <th scope="col" data-comparison-model="@product.Id">@product.Name</th>
+                            <th scope="col" data-comparison-model="@product.Id" data-front-camera="@product.FrontCameraSummary">@product.Name</th>
                         }
                     </tr>
                 </thead>

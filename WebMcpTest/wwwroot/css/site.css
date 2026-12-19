@@ -245,6 +245,18 @@ body {
   white-space: nowrap;
 }
 
+.news-comparison-best {
+  display: inline-block;
+  margin-inline-start: 0.5rem;
+  padding: 0.1rem 0.55rem;
+  border-radius: 1rem;
+  background: #ccfbef;
+  color: #115e59;
+  font-size: 0.875rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .news-comparison-table ul {
   margin: 0;
   padding-left: 1.25rem;

@@ -1,4 +1,63 @@
 (() => {
+    // 手動操作也需要原始數值，不能等 WebMCP 註冊成功才讀取。
+    const readArticle = (id) => {
+        try {
+            return JSON.parse(document.getElementById(id).textContent);
+        } catch (error) {
+            console.warn(`無法讀取新聞資料 ${id}`, error);
+            return null;
+        }
+    };
+    const newsData = readArticle("news-data");
+    const duoData = readArticle("duo-news-data");
+    const displayCriteria = ["displaySizeInches", "displayResolution", "videoPlaybackHours", "streamedVideoPlaybackHours"];
+    const bestRules = {
+        weightGrams: { best: Math.min, label: "最輕" },
+        typicalUseHours: { best: Math.max, label: "續航最長" }
+    };
+
+    const comparisonValue = (model, criterion) => {
+        const value = model[criterion];
+        if (criterion === "sharedFeatures") {
+            return null;
+        }
+        if (criterion === "storageOptionsGb" || criterion === "finishes") {
+            return value == null ? null : [...new Set(value)].sort();
+        }
+        if (criterion === "cameraSummary") {
+            return [value, model.frontCamera];
+        }
+        if (model.displays && displayCriteria.includes(criterion)) {
+            return model.displays.map((display) => [display.id, display.label, display[criterion]]);
+        }
+        return value ?? null;
+    };
+
+    const compareSelection = (products, criteria, { differencesOnly, highlightBest }) => {
+        const visibleCriteria = [];
+        const highlights = [];
+        for (const criterion of criteria) {
+            const values = products.map((product) => comparisonValue(product, criterion));
+            // 複合欄位已依固定順序組成陣列，逐值比較可避開畫面格式與單位。
+            const different = new Set(values.map((value) => JSON.stringify(value))).size > 1;
+            if (differencesOnly && products.length > 1 && !different) {
+                continue;
+            }
+            visibleCriteria.push(criterion);
+
+            const rule = bestRules[criterion];
+            if (highlightBest && rule && different && values.every(Number.isFinite)) {
+                const best = rule.best(...values);
+                products.forEach((product, index) => {
+                    if (values[index] === best) {
+                        highlights.push({ criterion, model: product.id, label: rule.label });
+                    }
+                });
+            }
+        }
+        return { differencesOnly, highlightBest, visibleCriteria, highlights };
+    };
+
     const initializeComparisonView = () => {
         const section = document.getElementById("comparison-heading")?.parentElement;
         const controls = section?.querySelector(".news-comparison-controls");
@@ -7,6 +66,12 @@
         const criterionOptions = controls?.querySelector('[data-comparison-options="criteria"]');
         const reset = controls?.querySelector("[data-comparison-reset]");
         const status = controls?.querySelector("[data-comparison-status]");
+        const differences = controls?.querySelector("[data-differences-only]");
+        const best = controls?.querySelector("[data-highlight-best]");
+        const clearDifferences = controls?.querySelector("[data-clear-differences]");
+        if (!differences || !best || !clearDifferences) {
+            return null;
+        }
         const sharedFeatures = table?.querySelector('[data-comparison-criterion="sharedFeatures"] td');
         if (!table || !modelOptions || !criterionOptions || !reset || !status || !sharedFeatures) {
             return null;
@@ -46,7 +111,21 @@
             }
         };
 
-        const apply = ({ models, criteria }) => {
+        // 前鏡頭只用於畫面比較，避免改動既有查詢工具的機型結構。
+        const products = [...(newsData?.models ?? []), ...(duoData?.models ?? [])];
+        const byId = new Map(modelHeaders.map((header) => {
+            const id = header.dataset.comparisonModel;
+            return [id, { ...products.find((product) => product.id === id), id, frontCamera: header.dataset.frontCamera }];
+        }));
+        const readModes = () => ({ differencesOnly: differences.checked, highlightBest: best.checked });
+        const calculate = ({ models, criteria }, modes) =>
+            compareSelection(models.map((id) => byId.get(id)), criteria, modes);
+
+        const render = ({ models, criteria }, modes) => {
+            const result = calculate({ models, criteria }, modes);
+            const { visibleCriteria, highlights } = result;
+            differences.checked = modes.differencesOnly;
+            best.checked = modes.highlightBest;
             updateChoices(modelChoices, models);
             updateChoices(criterionChoices, criteria);
 
@@ -54,12 +133,34 @@
                 cell.hidden = !models.includes(cell.dataset.comparisonModel);
             }
             for (const row of criterionRows) {
-                row.hidden = !criteria.includes(row.dataset.comparisonCriterion);
+                row.hidden = !visibleCriteria.includes(row.dataset.comparisonCriterion);
+            }
+            for (const badge of table.querySelectorAll(".news-comparison-best")) {
+                badge.remove();
+            }
+            for (const { criterion, model, label } of highlights) {
+                const cell = table.querySelector(`[data-comparison-criterion="${criterion}"] td[data-comparison-model="${model}"]`);
+                const badge = document.createElement("span");
+                badge.className = "news-comparison-best";
+                badge.textContent = label;
+                cell.append(badge);
             }
 
             sharedFeatures.colSpan = models.length;
-            status.textContent = `顯示 ${models.length} 款機型、${criteria.length} 項規格`;
-            return { models, criteria };
+            clearDifferences.hidden = visibleCriteria.length > 0;
+            let message = `顯示 ${models.length} 款機型、${visibleCriteria.length} 項規格`;
+            if (modes.differencesOnly && models.length === 1) {
+                message += "。至少選擇兩款機型才能比較差異。";
+            } else if (visibleCriteria.length === 0) {
+                message += "。所選規格皆相同，沒有差異可顯示。";
+            }
+            status.textContent = message;
+            return result;
+        };
+
+        const apply = (selection, modes = readModes()) => {
+            render(selection, modes);
+            return selection;
         };
 
         const selectedIds = (choices) => choices.filter((choice) => choice.checked).map((choice) => choice.value);
@@ -67,12 +168,19 @@
             models: selectedIds(modelChoices),
             criteria: selectedIds(criterionChoices)
         });
-        const restore = () => apply({ models: allModels, criteria: allCriteria });
+        const setModes = (modes) => render(readSelection(), modes);
+        const readHighlights = () => calculate(readSelection(), readModes());
+        const restore = () => apply({ models: [...allModels], criteria: [...allCriteria] },
+            { differencesOnly: false, highlightBest: false });
+        clearDifferences.addEventListener("click", () => {
+            setModes({ ...readModes(), differencesOnly: false });
+            differences.focus();
+        });
         controls.addEventListener("change", () => apply(readSelection()));
         reset.addEventListener("click", restore);
         restore();
         controls.hidden = false;
-        return { apply, readSelection, allModels, allCriteria };
+        return { apply, restore, setModes, readSelection, readHighlights, allModels, allCriteria };
     };
 
     const comparisonView = initializeComparisonView();
@@ -156,21 +264,57 @@
         ]
     });
 
+    const executeWithAbort = (signal, work) => new Promise((resolve) => {
+        let completed = false;
+
+        const finish = (result) => {
+            if (completed) {
+                return;
+            }
+
+            completed = true;
+            signal?.removeEventListener("abort", onAbort);
+            resolve(result);
+        };
+
+        const onAbort = () => finish(abortedResult());
+
+        if (signal?.aborted) {
+            finish(abortedResult());
+            return;
+        }
+
+        signal?.addEventListener("abort", onAbort, { once: true });
+        Promise.resolve()
+            .then(() => {
+                if (signal?.aborted) {
+                    finish(abortedResult());
+                    return;
+                }
+
+                finish(work());
+            })
+            .catch((error) => {
+                console.warn("WebMCP News tool execution failed.", error);
+                finish({ error: { code: "execution_failed", message: "工具執行失敗。" } });
+            });
+    });
+
     if (comparisonView) {
-        const { apply, readSelection, allModels, allCriteria } = comparisonView;
+        const { apply, restore, setModes, readSelection, readHighlights, allModels, allCriteria } = comparisonView;
         const viewOutput = resultSchema({
             models: arraySchema(allModels, "目前顯示的機型識別碼，依表格順序排列。"),
-            criteria: arraySchema(allCriteria, "目前顯示的規格識別碼，依表格順序排列。")
+            criteria: arraySchema(allCriteria, "目前勾選的規格識別碼，依表格順序排列。")
         });
         void register({
             name: "set-iphone18-comparison-view",
             title: "自訂 iPhone 18 Pro、Pro Max 與 Duo 比較畫面",
-            description: "更新目前比較表顯示的機型與規格，可選 iPhone 18 Pro、Pro Max 與 Duo。省略任一欄位會顯示該組全部選項，傳入空物件可恢復完整比較表。",
+            description: "更新目前比較表勾選的機型與規格，可選 iPhone 18 Pro、Pro Max 與 Duo。省略任一欄位會勾選該組全部選項，傳入空物件會完整重設並關閉差異與優勢標示。",
             inputSchema: {
                 type: "object",
                 properties: {
                     models: arraySchema(allModels, "畫面要顯示的機型。省略時顯示三款。"),
-                    criteria: arraySchema(allCriteria, "畫面要顯示的規格。省略時顯示全部規格。")
+                    criteria: arraySchema(allCriteria, "畫面要勾選的規格。省略時勾選全部規格。")
                 },
                 additionalProperties: false
             },
@@ -203,7 +347,7 @@
                 if (options?.signal?.aborted) {
                     return abortedResult();
                 }
-                return apply(selection);
+                return Object.keys(input).length === 0 ? restore() : apply(selection);
             }
         });
 
@@ -224,6 +368,52 @@
                 }
                 return readSelection();
             }
+        });
+
+        const modeProperties = {
+            differencesOnly: { type: "boolean", description: "只顯示所選機型之間有差異的規格。" },
+            highlightBest: { type: "boolean", description: "標示最輕或一般續航最長的機型。" }
+        };
+        const highlightsOutput = resultSchema({
+            ...modeProperties,
+            visibleCriteria: { uniqueItems: true, ...listOf({ type: "string", enum: allCriteria }) },
+            highlights: listOf(recordOf({
+                criterion: { type: "string", enum: Object.keys(bestRules) },
+                model: { type: "string", enum: allModels },
+                label: { type: "string", enum: Object.values(bestRules).map((rule) => rule.label) }
+            }))
+        }, "execution_failed");
+
+        void register({
+            name: "highlight-iphone-differences",
+            title: "設定 iPhone 差異篩選與優勢標示",
+            description: "保留勾選的機型與規格，設定是否只顯示差異及標示優勢，回傳可見規格與標示。",
+            inputSchema: recordOf(modeProperties),
+            outputSchema: highlightsOutput,
+            annotations: { ...readOnlyAnnotations, readOnlyHint: false },
+            execute: (input, options) => executeWithAbort(options?.signal, () => {
+                const keys = Object.keys(modeProperties);
+                if (!isObject(input) || hasUnexpectedKeys(input, keys) ||
+                    !keys.every((key) => Object.hasOwn(input, key) && typeof input[key] === "boolean")) {
+                    return invalidInputResult("請只提供 differencesOnly 與 highlightBest 兩個必填布林值。");
+                }
+                return setModes(input);
+            })
+        });
+
+        void register({
+            name: "get-iphone-comparison-highlights",
+            title: "讀取 iPhone 比較表差異與優勢",
+            description: "讀取兩個開關、目前可見的規格識別碼與各機型的優勢標示。",
+            inputSchema: emptyObjectSchema,
+            outputSchema: highlightsOutput,
+            annotations: readOnlyAnnotations,
+            execute: (input, options) => executeWithAbort(options?.signal, () => {
+                if (!isObject(input) || Object.keys(input).length !== 0) {
+                    return invalidInputResult("讀取差異與優勢請傳入空物件 {}。");
+                }
+                return readHighlights();
+            })
         });
 
         const patchProperties = {
@@ -284,7 +474,7 @@
                     return invalidInputResult("更新後至少要顯示一款機型，請少移除一款或用 addModels 加入另一款。");
                 }
                 if (criteria.length === 0) {
-                    return invalidInputResult("更新後至少要顯示一項規格，請少移除一項或用 addCriteria 加入另一項。");
+                    return invalidInputResult("更新後至少要勾選一項規格，請少移除一項或用 addCriteria 加入另一項。");
                 }
 
                 if (options?.signal?.aborted) {
@@ -295,55 +485,9 @@
         });
     }
 
-    const dataElement = document.getElementById("news-data");
-    if (!dataElement) {
-        console.warn("WebMCP News data element is unavailable.");
+    if (!newsData) {
         return;
     }
-
-    let newsData;
-    try {
-        newsData = JSON.parse(dataElement.textContent || "{}");
-    } catch (error) {
-        console.warn("WebMCP News data could not be parsed.", error);
-        return;
-    }
-
-    const executeWithAbort = (signal, work) => new Promise((resolve) => {
-        let completed = false;
-
-        const finish = (result) => {
-            if (completed) {
-                return;
-            }
-
-            completed = true;
-            signal?.removeEventListener("abort", onAbort);
-            resolve(result);
-        };
-
-        const onAbort = () => finish(abortedResult());
-
-        if (signal?.aborted) {
-            finish(abortedResult());
-            return;
-        }
-
-        signal?.addEventListener("abort", onAbort, { once: true });
-        Promise.resolve()
-            .then(() => {
-                if (signal?.aborted) {
-                    finish(abortedResult());
-                    return;
-                }
-
-                finish(work());
-            })
-            .catch((error) => {
-                console.warn("WebMCP News tool execution failed.", error);
-                finish({ error: { code: "execution_failed", message: "工具執行失敗。" } });
-            });
-    });
 
     const overviewSchema = {
         type: "object",
@@ -484,17 +628,7 @@
     void register(overviewTool);
     void register(comparisonTool);
 
-    const duoDataElement = document.getElementById("duo-news-data");
-    if (!duoDataElement) {
-        console.warn("WebMCP iPhone Duo data element is unavailable.");
-        return;
-    }
-
-    let duoData;
-    try {
-        duoData = JSON.parse(duoDataElement.textContent);
-    } catch (error) {
-        console.warn("WebMCP iPhone Duo data could not be parsed.", error);
+    if (!duoData) {
         return;
     }
 

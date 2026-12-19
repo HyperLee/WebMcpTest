@@ -1,6 +1,6 @@
 # WebMcpTest
 
-WebMcpTest 是一個以 ASP.NET Core Razor Pages 與 .NET 11 建立的 WebMCP 示範專案。專案目前以 **/News** 頁面呈現固定的 iPhone 18 Pro 系列與 iPhone Duo 新聞及規格，並提供七個 WebMCP 工具，包含四個資料查詢、一個畫面讀取與兩個畫面操作工具。
+WebMcpTest 是一個以 ASP.NET Core Razor Pages 與 .NET 11 建立的 WebMCP 示範專案。專案目前以 **/News** 頁面呈現固定的 iPhone 18 Pro 系列與 iPhone Duo 新聞及規格，並提供九個 WebMCP 工具，包含四個資料查詢、兩個畫面讀取與三個畫面操作工具。
 
 本專案的重點不是建立後端 MCP server，而是示範「網頁本身如何提供可被 agent 呼叫的工具」：
 
@@ -100,19 +100,21 @@ WebMCP 讓支援的 AI agent 以結構化方式呼叫網頁提供的功能。這
 | **compare-iphone18-pro-models** | 取得兩款機型的比較資料 | 空物件 **{}** | **iphone18-pro-comparison** | **readOnlyHint: true**、**untrustedContentHint: false**、**consequentialHint: false** |
 | **get-iphone-duo-overview** | 查詢 Duo 摘要、台灣上市資訊與雙螢幕規格 | 空物件 **{}** | **iphone-duo-overview** | **readOnlyHint: true** |
 | **compare-iphone-models** | 查詢三款或指定機型的規格比較 | 可選的 **models** 陣列 | **iphone-comparison** | **readOnlyHint: true** |
-| **set-iphone18-comparison-view** | 設定比較表顯示的機型與規格 | 可選的 **models**、**criteria** 陣列 | **{ models, criteria }** | **readOnlyHint: false**、**untrustedContentHint: false**、**consequentialHint: false** |
-| **get-iphone-comparison-view** | 讀取比較表目前顯示的機型與規格 | 空物件 **{}** | **{ models, criteria }** | **readOnlyHint: true**、**untrustedContentHint: false**、**consequentialHint: false** |
+| **set-iphone18-comparison-view** | 設定比較表勾選的機型與規格 | 可選的 **models**、**criteria** 陣列 | **{ models, criteria }** | **readOnlyHint: false**、**untrustedContentHint: false**、**consequentialHint: false** |
+| **get-iphone-comparison-view** | 讀取比較表目前勾選的機型與規格 | 空物件 **{}** | **{ models, criteria }** | **readOnlyHint: true**、**untrustedContentHint: false**、**consequentialHint: false** |
 | **update-iphone-comparison-view** | 局部新增或移除比較表上的機型與規格 | **addModels**、**removeModels**、**addCriteria**、**removeCriteria** 至少一欄 | **{ models, criteria }** | **readOnlyHint: false**、**untrustedContentHint: false**、**consequentialHint: false** |
+| **highlight-iphone-differences** | 設定差異篩選與優勢標示 | **differencesOnly**、**highlightBest** 兩個必填布林值 | **{ differencesOnly, highlightBest, visibleCriteria, highlights }** | **readOnlyHint: false** |
+| **get-iphone-comparison-highlights** | 讀取可見規格與優勢 | 空物件 **{}** | **{ differencesOnly, highlightBest, visibleCriteria, highlights }** | **readOnlyHint: true** |
 
 所有工具皆設定 `untrustedContentHint: false` 及 `consequentialHint: false`。每個工具獨立註冊。註冊失敗會記錄工具名稱及錯誤，手動篩選仍可使用。
 
 ### 輸出 Schema
 
-Chrome 159 支援選用的 `outputSchema`。草案要求提供 `naturalLanguageProperties` 時同時提供輸入與輸出 Schema，才能完整描述給瀏覽器 agent 使用的工具。本頁七個工具都宣告輸出 Schema，透過 `oneOf` 區分成功結果與 `{ error: { code, message } }`。詳細欄位見 [相容性規格 §3](spec/spec4.md#3-輸出-schema)。
+Chrome 159 支援選用的 `outputSchema`。草案要求提供 `naturalLanguageProperties` 時同時提供輸入與輸出 Schema，才能完整描述給瀏覽器 agent 使用的工具。本頁九個工具都宣告輸出 Schema，透過 `oneOf` 區分成功結果與 `{ error: { code, message } }`。詳細欄位見 [相容性規格 §3](spec/spec4.md#3-輸出-schema) 與 [差異及優勢工具規格](spec/spec5.md)。
 
 - 兩個摘要工具回傳公告、核對日期、摘要、亮點、時程、機型及連結。Pro 摘要另有 `model`。
 - 兩個比較查詢回傳規格順序、機型與連結。跨系列比較另有 `sharedFeatures`。Pro 的顯示及播放欄位在機型上，Duo 則在 `displays` 的兩筆資料內。
-- 三個畫面工具共用 `{ models, criteria }`，兩者皆為非空、無重複值的識別碼陣列。
+- 三個選擇工具共用 `{ models, criteria }`，兩者皆為非空、無重複值的識別碼陣列。
 
 Schema 供呼叫端驗證結果，瀏覽器未必會自動驗證。下面的 JSON 只示意欄位，陣列內容已省略。
 
@@ -208,7 +210,7 @@ Schema 供呼叫端驗證結果，瀏覽器未必會自動驗證。下面的 JSO
 
 在「機型」和「規格」下勾選要顯示的項目，每組至少保留一項。按「顯示完整規格」或重新整理頁面，即可恢復三款機型與全部規格。顯示選擇只存在當前頁面。新聞與規格查詢工具的回傳範圍獨立於畫面選擇。
 
-每次呼叫會設定整張比較表。省略的欄位會顯示該組全部選項，`{}` 恢復完整比較表。已指定的欄位必須是非空陣列，識別碼必須有效且不重複。完整識別碼與顯示順序請見 [自訂比較規格](spec/spec2.md)。
+每次呼叫會設定整張比較表。省略的欄位會勾選該組全部選項。`{}` 和「顯示完整規格」都會恢復完整比較表並關閉兩個開關。已指定的欄位必須是非空陣列，識別碼必須有效且不重複。完整識別碼與顯示順序請見 [自訂比較規格](spec/spec2.md)。
 
 ### 讀取與局部更新比較畫面
 
@@ -216,7 +218,13 @@ Schema 供呼叫端驗證結果，瀏覽器未必會自動驗證。下面的 JSO
 
 `update-iphone-comparison-view` 以執行當下的選擇為基準，只處理傳入的欄位。例如 `{ addCriteria: ["streamedVideoPlaybackHours"] }` 會加入「串流影片播放」，保留原有機型與其他規格。每個欄位必須是非空陣列，且只包含有效、不重複的識別碼。
 
-重複加入已顯示的項目，或移除已隱藏的項目，仍會成功。可在同次呼叫替換某一組的最後一項。若在同一組同時新增和移除相同識別碼，或更新後有任何一組為空，整批拒絕，畫面維持原樣。完整契約見 [比較畫面讀取與局部更新規格](spec/spec3.md)。
+重複加入已勾選的項目，或移除未勾選的項目，仍會成功。可在同次呼叫替換某一組的最後一項。若在同一組同時新增和移除相同識別碼，或更新後有任何一組為空，整批拒絕，畫面維持原樣。完整契約見 [比較畫面讀取與局部更新規格](spec/spec3.md)。
+
+### 差異篩選與優勢標示
+
+「只顯示差異」會暫時隱藏相同的規格。`criteria` 保留勾選項目，`visibleCriteria` 依表格順序列出實際可見的項目。只選一款時會保留所有勾選列。多款規格完全相同時，可按「關閉差異篩選」恢復勾選列。
+
+「標示優勢」只比較可見列的重量與一般續航。數值齊全且有差距時，所有並列最佳的機型都會標示。`highlights` 中每筆包含 `criterion`、`model`、`label`，沒有標示時回傳空陣列。
 
 ## 執行流程與防禦性處理
 
@@ -293,7 +301,7 @@ console.table(tools.map(tool => ({
 })));
 ```
 
-預期名稱對應上方清單，共七個工具，五個唯讀。支援輸出 Schema 的環境應有七個 `hasOutputSchema` 為 true。下列函式供後續範例共用，`tool.execute` 指的是探索後取得的原生方法。
+預期名稱對應上方清單，共九個工具，六個唯讀。支援輸出 Schema 的環境應有九個 `hasOutputSchema` 為 true。下列函式供後續範例共用，`tool.execute` 指的是探索後取得的原生方法。
 
 ```javascript
 const runTool = async (tool, input, options = {}) => {
@@ -332,7 +340,7 @@ console.log(await Promise.allSettled([
 
 ### 比較畫面驗證
 
-在支援 WebMCP 的 Chrome 中使用 HTTPS 開啟 **/News**，確認 Tool Inspector 列出七個工具。接續上方的 `tools` 和 `runTool` 驗證完整設定工具。
+在支援 WebMCP 的 Chrome 中使用 HTTPS 開啟 **/News**，確認 Tool Inspector 列出九個工具。接續上方的 `tools` 和 `runTool` 驗證完整設定工具。
 
 ```javascript
 const view = tools.find((tool) => tool.name === "set-iphone18-comparison-view");
@@ -356,6 +364,16 @@ const updateView = tools.find((tool) => tool.name === "update-iphone-comparison-
 await runTool(getView, {});
 await runTool(updateView, { addCriteria: ["streamedVideoPlaybackHours"] });
 await runTool(getView, {});
+```
+
+依照 [差異與優勢規格](spec/spec5.md) 驗證以下操作。第一次應只見重量與一般續航，Pro 標「最輕」，Pro Max 標「續航最長」。取消勾選 Pro Max 後，再執行讀取工具，應只剩重量和 Pro 的「最輕」。關閉差異篩選後，三列都會恢復。
+
+```javascript
+const highlight = tools.find(tool => tool.name === "highlight-iphone-differences");
+const readHighlights = tools.find(tool => tool.name === "get-iphone-comparison-highlights");
+await applyView({ criteria: ["weightGrams", "typicalUseHours", "chip"] });
+console.log(await runTool(highlight, { differencesOnly: true, highlightBest: true }));
+console.log(await runTool(readHighlights, {}));
 ```
 
 用以下程式驗證兩個原生工具的取消行為。兩筆結果的 `status` 都應為 `"rejected"`，畫面仍顯示取消前的選擇。直接測試 callback 時，合法輸入搭配已取消的 signal 則應回傳 `error.code === "aborted"`。
@@ -384,7 +402,7 @@ await Promise.allSettled([
 │  ├─ Program.cs              # ASP.NET Core 啟動設定
 │  └─ WebMcpTest.csproj       # .NET 11 Razor Pages 專案
 ├─ spec/
-│  └─ spec1.md 至 spec4.md    # 功能與相容性規格
+│  └─ spec1.md 至 spec13.md    # 功能與相容性規格
 ├─ docs/
 │  ├─ readme-template.md      # README 初始建立指引
 │  └─ superpowers/plans/      # News/WebMCP 實作計畫
@@ -393,6 +411,7 @@ await Promise.allSettled([
 
 ## 相關文件
 
+- [iPhone 比較表差異與優勢標示](spec/spec5.md)
 - [WebMCP 註冊與輸出契約相容性升級](spec/spec4.md)
 - [WebMCP 功能規格](spec/spec1.md)
 - [自訂比較畫面規格](spec/spec2.md)
