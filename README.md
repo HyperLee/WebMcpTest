@@ -1,6 +1,6 @@
 # WebMcpTest
 
-WebMcpTest 是一個以 ASP.NET Core Razor Pages 與 .NET 11 建立的 WebMCP 示範專案。專案目前以 **/News** 頁面呈現固定的 iPhone 18 Pro 系列與 iPhone Duo 新聞及規格，並提供十一個 WebMCP 工具，包含六個資料查詢、兩個畫面讀取與三個畫面操作工具。
+WebMcpTest 是一個以 ASP.NET Core Razor Pages 與 .NET 11 建立的 WebMCP 示範專案。專案目前以 **/News** 頁面呈現固定的 iPhone 18 Pro 系列與 iPhone Duo 新聞及規格，並提供十四個 WebMCP 工具，包含六個資料查詢、三個畫面讀取與五個畫面操作工具。
 
 本專案的重點不是建立後端 MCP server，而是示範「網頁本身如何提供可被 agent 呼叫的工具」：
 
@@ -59,7 +59,7 @@ News.cshtml 以 application/json 嵌入兩份 camelCase JSON
 wwwroot/js/news-webmcp.js
   ├─ 初始化比較表、條件搜尋與智慧推薦
   └─ 有 WebMCP 註冊能力時
-     ├─ 比較表初始化成功後註冊五個畫面工具
+     ├─ 比較表初始化成功後註冊八個畫面工具
      └─ 讀取兩份 JSON 並註冊六個資料查詢工具
 ```
 
@@ -107,12 +107,15 @@ WebMCP 讓支援的 AI agent 以結構化方式呼叫網頁提供的功能。這
 | **update-iphone-comparison-view** | 局部新增或移除比較表上的機型與規格 | **addModels**、**removeModels**、**addCriteria**、**removeCriteria** 至少一欄 | **{ models, criteria }** | **readOnlyHint: false**、**untrustedContentHint: false**、**consequentialHint: false** |
 | **highlight-iphone-differences** | 設定差異篩選與優勢標示 | **differencesOnly**、**highlightBest** 兩個必填布林值 | **{ differencesOnly, highlightBest, visibleCriteria, highlights }** | **readOnlyHint: false** |
 | **get-iphone-comparison-highlights** | 讀取可見規格與優勢 | 空物件 **{}** | **{ differencesOnly, highlightBest, visibleCriteria, highlights }** | **readOnlyHint: true** |
+| **undo-comparison-view** | 復原最近一次變更 | 空物件 **{}** | `{ current, undoCount, redoCount }` | **readOnlyHint: false** |
+| **redo-comparison-view** | 重做最近復原的操作 | 空物件 **{}** | `{ current, undoCount, redoCount }` | **readOnlyHint: false** |
+| **get-comparison-history** | 讀取比較畫面歷史 | 空物件 **{}** | `{ current, undoCount, redoCount, undo, redo }` | **readOnlyHint: true** |
 
 所有工具皆設定 `untrustedContentHint: false` 及 `consequentialHint: false`。每個工具獨立註冊。註冊失敗會記錄工具名稱及錯誤，手動篩選仍可使用。
 
 ### 輸出 Schema
 
-Chrome 159 支援選用的 `outputSchema`。草案要求提供 `naturalLanguageProperties` 時同時提供輸入與輸出 Schema，才能完整描述給瀏覽器 agent 使用的工具。本頁十一個工具都宣告輸出 Schema，透過 `oneOf` 區分成功結果與 `{ error: { code, message } }`。詳細欄位見 [相容性規格 §3](spec/spec4.md#3-輸出-schema) 與 [差異及優勢工具規格](spec/spec5.md)。
+Chrome 159 支援選用的 `outputSchema`。草案要求提供 `naturalLanguageProperties` 時同時提供輸入與輸出 Schema，才能完整描述給瀏覽器 agent 使用的工具。本頁十四個工具都宣告輸出 Schema，透過 `oneOf` 區分成功結果與 `{ error: { code, message } }`。詳細欄位見 [相容性規格 §3](spec/spec4.md#3-輸出-schema) 與 [差異及優勢工具規格](spec/spec5.md)。
 
 - 兩個摘要工具回傳公告、核對日期、摘要、亮點、時程、機型及連結。Pro 摘要另有 `model`。
 - 兩個比較查詢回傳規格順序、機型與連結。跨系列比較另有 `sharedFeatures`。Pro 的顯示及播放欄位在機型上，Duo 則在 `displays` 的兩筆資料內。
@@ -237,6 +240,14 @@ Schema 供呼叫端驗證結果，瀏覽器未必會自動驗證。下面的 JSO
 
 「標示優勢」只比較可見列的重量與一般續航。數值齊全且有差距時，所有並列最佳的機型都會標示。`highlights` 中每筆包含 `criterion`、`model`、`label`，沒有標示時回傳空陣列。
 
+### 復原與重做
+
+手動勾選、工具設定、局部更新、切換比較方式與「顯示完整規格」共用同一份[比較畫面歷史](spec/spec7.md)。每次有效變更記一筆，並清空重做紀錄。查詢、重複套用相同設定、失敗或套用前取消都會保留歷史。復原與重做各保留最近 50 筆，重新整理後歸零。
+
+例如，取消勾選 iPhone Duo，再用 `update-iphone-comparison-view` 傳入 `{ removeCriteria: ["cameraSummary"] }`。按一次「復原」會恢復相機規格，機型仍只有 Pro 和 Pro Max。按「重做」會再次隱藏相機規格。
+
+三個歷史工具都接受 `{}`。`current` 包含 `models`、`criteria`、`differencesOnly` 與 `highlightBest`。讀取歷史時，`undo[0]` 和 `redo[0]` 分別是下次復原和重做會套用的快照。沒有可用快照時，對應按鈕停用，操作工具回傳 `nothing_to_undo` 或 `nothing_to_redo`。
+
 ## 執行流程與防禦性處理
 
 **wwwroot/js/news-webmcp.js** 先初始化手動篩選，再檢查 WebMCP 註冊能力。手動操作和畫面工具共用更新函式，同步更新可見欄列、核取方塊、共同特色跨欄數及狀態訊息。六個資料查詢工具使用 Razor 提供的固定 JSON，畫面讀取工具則從核取方塊取得目前選擇。
@@ -312,7 +323,7 @@ console.table(tools.map(tool => ({
 })));
 ```
 
-預期名稱對應上方清單，共十一個工具，八個唯讀。支援輸出 Schema 的環境應有十一個 `hasOutputSchema` 為 true。下列函式供後續範例共用，`tool.execute` 指的是探索後取得的原生方法。
+預期名稱對應上方清單，共十四個工具，九個唯讀。支援輸出 Schema 的環境應有十四個 `hasOutputSchema` 為 true。下列函式供後續範例共用，`tool.execute` 指的是探索後取得的原生方法。
 
 ```javascript
 const runTool = async (tool, input, options = {}) => {
@@ -351,7 +362,7 @@ console.log(await Promise.allSettled([
 
 ### 比較畫面驗證
 
-在支援 WebMCP 的 Chrome 中使用 HTTPS 開啟 **/News**，確認 Tool Inspector 列出十一個工具。接續上方的 `tools` 和 `runTool` 驗證完整設定工具。
+在支援 WebMCP 的 Chrome 中使用 HTTPS 開啟 **/News**，確認 Tool Inspector 列出十四個工具。接續上方的 `tools` 和 `runTool` 驗證完整設定工具。
 
 ```javascript
 const view = tools.find((tool) => tool.name === "set-iphone18-comparison-view");

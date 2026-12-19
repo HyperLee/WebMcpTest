@@ -58,6 +58,7 @@
         return { differencesOnly, highlightBest, visibleCriteria, highlights };
     };
 
+    const historyLimit = 50;
     const initializeComparisonView = () => {
         const section = document.getElementById("comparison-heading")?.parentElement;
         const controls = section?.querySelector(".news-comparison-controls");
@@ -65,11 +66,13 @@
         const modelOptions = controls?.querySelector('[data-comparison-options="models"]');
         const criterionOptions = controls?.querySelector('[data-comparison-options="criteria"]');
         const reset = controls?.querySelector("[data-comparison-reset]");
+        const undoButton = controls?.querySelector("[data-comparison-undo]");
+        const redoButton = controls?.querySelector("[data-comparison-redo]");
         const status = controls?.querySelector("[data-comparison-status]");
         const differences = controls?.querySelector("[data-differences-only]");
         const best = controls?.querySelector("[data-highlight-best]");
         const clearDifferences = controls?.querySelector("[data-clear-differences]");
-        if (!differences || !best || !clearDifferences) {
+        if (!differences || !best || !clearDifferences || !undoButton || !redoButton) {
             return null;
         }
         const sharedFeatures = table?.querySelector('[data-comparison-criterion="sharedFeatures"] td');
@@ -117,14 +120,19 @@
             return [id, { ...comparisonModels.find((product) => product.id === id), id, frontCamera: header.dataset.frontCamera }];
         }));
         const readModes = () => ({ differencesOnly: differences.checked, highlightBest: best.checked });
-        const calculate = ({ models, criteria }, modes) =>
-            compareSelection(models.map((id) => byId.get(id)), criteria, modes);
+        const calculate = (snapshot) =>
+            compareSelection(snapshot.models.map((id) => byId.get(id)), snapshot.criteria, snapshot);
 
-        const render = ({ models, criteria }, modes) => {
-            const result = calculate({ models, criteria }, modes);
+        // change 事件發生時核取方塊已改變，保留上次套用的完整狀態才能復原手動操作。
+        let current;
+        let undo = [];
+        let redo = [];
+        const render = (snapshot, nextUndo, nextRedo) => {
+            const { models, criteria, differencesOnly, highlightBest } = snapshot;
+            const result = calculate(snapshot);
             const { visibleCriteria, highlights } = result;
-            differences.checked = modes.differencesOnly;
-            best.checked = modes.highlightBest;
+            differences.checked = differencesOnly;
+            best.checked = highlightBest;
             updateChoices(modelChoices, models);
             updateChoices(criterionChoices, criteria);
 
@@ -148,17 +156,51 @@
             sharedFeatures.colSpan = models.length;
             clearDifferences.hidden = visibleCriteria.length > 0;
             let message = `顯示 ${models.length} 款機型、${visibleCriteria.length} 項規格`;
-            if (modes.differencesOnly && models.length === 1) {
+            if (differencesOnly && models.length === 1) {
                 message += "。至少選擇兩款機型才能比較差異。";
             } else if (visibleCriteria.length === 0) {
                 message += "。所選規格皆相同，沒有差異可顯示。";
             }
-            status.textContent = message;
+            undoButton.disabled = nextUndo.length === 0;
+            redoButton.disabled = nextRedo.length === 0;
+            status.textContent = `${message} 可復原 ${nextUndo.length} 次，可重做 ${nextRedo.length} 次。`;
+            current = snapshot;
+            undo = nextUndo;
+            redo = nextRedo;
             return result;
         };
 
+        // 內部快照建立後不再修改，最新一筆放在最前面。對外回傳時另做深複製。
+        const pushCurrent = (stack) => [current, ...stack].slice(0, historyLimit);
+        const sameIds = (a, b) => a.length === b.length && a.every((id, i) => id === b[i]);
+        const commit = ({ models, criteria }, { differencesOnly, highlightBest }) => {
+            if (current && sameIds(current.models, models) && sameIds(current.criteria, criteria) &&
+                current.differencesOnly === differencesOnly && current.highlightBest === highlightBest) {
+                return calculate(current);
+            }
+            const snapshot = { models: [...models], criteria: [...criteria], differencesOnly, highlightBest };
+            return render(snapshot, current ? pushCurrent(undo) : [], []);
+        };
+        const historyState = () => ({
+            current: structuredClone(current), undoCount: undo.length, redoCount: redo.length
+        });
+        const readHistory = () => ({ ...historyState(), undo: structuredClone(undo), redo: structuredClone(redo) });
+        const undoView = () => {
+            if (!undo.length) {
+                return { error: { code: "nothing_to_undo", message: "目前沒有可復原的操作。" } };
+            }
+            render(undo[0], undo.slice(1), pushCurrent(redo));
+            return historyState();
+        };
+        const redoView = () => {
+            if (!redo.length) {
+                return { error: { code: "nothing_to_redo", message: "目前沒有可重做的操作。" } };
+            }
+            render(redo[0], pushCurrent(undo), redo.slice(1));
+            return historyState();
+        };
         const apply = (selection, modes = readModes()) => {
-            render(selection, modes);
+            commit(selection, modes);
             return selection;
         };
 
@@ -167,8 +209,8 @@
             models: selectedIds(modelChoices),
             criteria: selectedIds(criterionChoices)
         });
-        const setModes = (modes) => render(readSelection(), modes);
-        const readHighlights = () => calculate(readSelection(), readModes());
+        const setModes = (modes) => commit(readSelection(), modes);
+        const readHighlights = () => calculate(current);
         const restore = () => apply({ models: [...allModels], criteria: [...allCriteria] },
             { differencesOnly: false, highlightBest: false });
         clearDifferences.addEventListener("click", () => {
@@ -176,10 +218,12 @@
             differences.focus();
         });
         controls.addEventListener("change", () => apply(readSelection()));
+        undoButton.addEventListener("click", undoView);
+        redoButton.addEventListener("click", redoView);
         reset.addEventListener("click", restore);
         restore();
         controls.hidden = false;
-        return { apply, restore, setModes, readSelection, readHighlights, allModels, allCriteria };
+        return { apply, restore, setModes, undoView, redoView, readHistory, readSelection, readHighlights, allModels, allCriteria };
     };
 
     const comparisonModels = [...(newsData?.models ?? []), ...(duoData?.models ?? [])];
@@ -467,10 +511,11 @@
 
     if (comparisonView) {
         const { apply, restore, setModes, readSelection, readHighlights, allModels, allCriteria } = comparisonView;
-        const viewOutput = resultSchema({
+        const viewProperties = {
             models: arraySchema(allModels, "目前顯示的機型識別碼，依表格順序排列。"),
             criteria: arraySchema(allCriteria, "目前勾選的規格識別碼，依表格順序排列。")
-        });
+        };
+        const viewOutput = resultSchema(viewProperties);
         void register({
             name: "set-iphone18-comparison-view",
             title: "自訂 iPhone 18 Pro、Pro Max 與 Duo 比較畫面",
@@ -539,6 +584,37 @@
             differencesOnly: { type: "boolean", description: "只顯示所選機型之間有差異的規格。" },
             highlightBest: { type: "boolean", description: "標示最輕或一般續航最長的機型。" }
         };
+        const snapshotSchema = recordOf({ ...viewProperties, ...modeProperties });
+        const countSchema = { type: "integer", minimum: 0, maximum: historyLimit };
+        const historyProperties = { current: snapshotSchema, undoCount: countSchema, redoCount: countSchema };
+        const stackSchema = { ...listOf(snapshotSchema), maxItems: historyLimit };
+        const registerHistoryTool = (name, title, description, action, emptyCode) => {
+            const readOnly = !emptyCode;
+            void register({
+                name, title, description,
+                inputSchema: emptyObjectSchema,
+                outputSchema: readOnly
+                    ? resultSchema({ ...historyProperties, undo: stackSchema, redo: stackSchema }, "execution_failed")
+                    : resultSchema(historyProperties, "execution_failed", emptyCode),
+                annotations: { ...readOnlyAnnotations, readOnlyHint: readOnly },
+                execute: (input, options) => executeWithAbort(options?.signal, () => {
+                    if (!isObject(input) || Object.keys(input).length !== 0) {
+                        return invalidInputResult("比較畫面歷史工具只接受空物件 {}。");
+                    }
+                    return action();
+                })
+            });
+        };
+        registerHistoryTool("undo-comparison-view", "復原比較畫面",
+            "還原上一次操作前的機型、規格及比較方式，回傳目前快照與可復原、重做次數。",
+            comparisonView.undoView, "nothing_to_undo");
+        registerHistoryTool("redo-comparison-view", "重做比較畫面",
+            "重新套用最近復原的操作，回傳目前快照與可復原、重做次數。",
+            comparisonView.redoView, "nothing_to_redo");
+        registerHistoryTool("get-comparison-history", "讀取比較畫面歷史",
+            "讀取目前快照、可復原與重做次數及兩組歷史快照，下一筆可用快照排在最前面。",
+            comparisonView.readHistory);
+
         const highlightsOutput = resultSchema({
             ...modeProperties,
             visibleCriteria: { uniqueItems: true, ...listOf({ type: "string", enum: allCriteria }) },
