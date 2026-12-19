@@ -1,6 +1,6 @@
 # WebMcpTest
 
-WebMcpTest 是一個以 ASP.NET Core Razor Pages 與 .NET 10 建立的 WebMCP 示範專案。專案目前以 **/News** 頁面呈現固定的 iPhone 18 Pro 系列與 iPhone Duo 新聞及規格，並提供四個唯讀 WebMCP 工具與一個比較表操作工具。
+WebMcpTest 是一個以 ASP.NET Core Razor Pages 與 .NET 11 建立的 WebMCP 示範專案。專案目前以 **/News** 頁面呈現固定的 iPhone 18 Pro 系列與 iPhone Duo 新聞及規格，並提供四個唯讀 WebMCP 工具與一個比較表操作工具。
 
 本專案的重點不是建立後端 MCP server，而是示範「網頁本身如何提供可被 agent 呼叫的工具」：
 
@@ -24,7 +24,7 @@ WebMcpTest 是一個以 ASP.NET Core Razor Pages 與 .NET 10 建立的 WebMCP �
 
 ### 環境需求
 
-- .NET 10 SDK
+- .NET 11 SDK
 - 支援 HTTPS 的瀏覽器
 - 若要實際測試 WebMCP，需使用支援 **document.modelContext** 的瀏覽器或 agent host。
 
@@ -409,7 +409,7 @@ await Promise.allSettled([
 │  │  └─ js/
 │  │     └─ news-webmcp.js    # WebMCP 能力偵測、tool 註冊與 execute
 │  ├─ Program.cs              # ASP.NET Core 啟動設定
-│  └─ WebMcpTest.csproj       # .NET 10 Razor Pages 專案
+│  └─ WebMcpTest.csproj       # .NET 11 Razor Pages 專案
 ├─ spec/
 │  └─ spec1.md                # News 與 WebMCP 功能規格
 ├─ docs/

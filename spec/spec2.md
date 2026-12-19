@@ -6,7 +6,7 @@
 | --- | --- |
 | 規格版本 | 1.2 |
 | 規格日期 | 2026-11-14 |
-| 目標專案 | `WebMcpTest`，ASP.NET Core Razor Pages，`net10.0` |
+| 目標專案 | `WebMcpTest`，ASP.NET Core Razor Pages，`net11.0` |
 | 路由 | `/News` |
 | 頁面語言 | 繁體中文（`zh-Hant-TW`） |
 | 基礎規格 | [iPhone 18 Pro News／WebMCP 開發規格書](spec1.md) |
